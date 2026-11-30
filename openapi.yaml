@@ -1,0 +1,132 @@
+openapi: 3.0.3
+info:
+  title: NetAtlas API
+  version: 0.1.0
+  description: IPv4 discovery API. SNMP, topology links, authentication and monitoring are future stages.
+servers:
+  - url: http://127.0.0.1:8080/api/v1
+paths:
+  /health:
+    get:
+      summary: Application status
+      responses:
+        '200': { description: Healthy process }
+  /devices:
+    get:
+      summary: Discovered devices
+      responses:
+        '200':
+          description: Persisted devices
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Device' } }
+  /devices/{id}:
+    get:
+      summary: Device details
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Device
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '404': { description: Device not found }
+  /scans:
+    get:
+      summary: Recent scan jobs
+      responses:
+        '200':
+          description: Scan history
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ScanJob' } }
+    post:
+      summary: Start a background IPv4 scan
+      description: At most 1024 addresses and one active scan. Targets must fall within NETATLAS_ALLOWED_CIDRS.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target: { type: string, example: 192.168.1.0/24 }
+                targets: { type: array, items: { type: string } }
+                exclusions: { type: array, items: { type: string } }
+                concurrency: { type: integer, minimum: 1, maximum: 64, default: 32 }
+                timeout_ms: { type: integer, minimum: 100, maximum: 5000, default: 800 }
+                ports: { type: array, maxItems: 16, items: { type: integer, minimum: 1, maximum: 65535 } }
+      responses:
+        '202':
+          description: Scan queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScanJob' }
+        '400': { description: Invalid target or options }
+        '409': { description: Another scan is running }
+  /scans/{id}:
+    get:
+      summary: Scan progress
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Scan job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScanJob' }
+        '404': { description: Scan not found }
+  /scans/{id}/cancel:
+    post:
+      summary: Cancel a running scan
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '202': { description: Cancellation requested }
+        '409': { description: Scan is not running }
+  /topology:
+    get:
+      summary: Devices without links at this stage
+      responses:
+        '200': { description: Graph with devices and an empty links array }
+  /subnets:
+    get:
+      summary: Reserved subnet collection
+      responses:
+        '200': { description: Empty array in this release }
+  /vlans:
+    get:
+      summary: Reserved VLAN collection
+      responses:
+        '200': { description: Empty array in this release }
+  /events:
+    get:
+      summary: Reserved event collection
+      responses:
+        '200': { description: Empty array in this release }
+components:
+  schemas:
+    Device:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ip: { type: string, format: ipv4 }
+        hostname: { type: string }
+        type: { type: string, example: Unknown Device }
+        status: { type: string, example: online }
+        methods: { type: string, example: 'icmp,tcp' }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+    ScanJob:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        target: { type: string }
+        status: { type: string, enum: [queued, running, completed, cancelled, failed, interrupted] }
+        total: { type: integer }
+        checked: { type: integer }
+        found: { type: integer }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        error: { type: string }

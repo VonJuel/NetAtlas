@@ -1,0 +1,7 @@
+.git
+.cache
+.tmp
+web/node_modules
+web/dist
+*.exe
+*.db*
