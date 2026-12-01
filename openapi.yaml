@@ -105,6 +105,21 @@ paths:
       summary: Reserved event collection
       responses:
         '200': { description: Empty array in this release }
+  /reports/inventory:
+    get:
+      summary: Download the current device inventory as a DOCX document
+      parameters:
+        - name: organization
+          in: query
+          required: false
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Word document based on devices stored at request time
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema: { type: string, format: binary }
+        '400': { description: Organization name is too long }
 components:
   schemas:
     Device:

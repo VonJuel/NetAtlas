@@ -7,8 +7,12 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
+	"netatlas/internal/report"
 	"netatlas/internal/storage"
 )
 
@@ -111,6 +115,30 @@ func New(web fs.FS, store *storage.Store, scans *ScanManager) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"devices": devices, "links": []any{}})
+	})
+	mux.HandleFunc("GET /api/v1/reports/inventory", func(w http.ResponseWriter, r *http.Request) {
+		organization := strings.TrimSpace(r.URL.Query().Get("organization"))
+		if utf8.RuneCountInString(organization) > 100 {
+			writeError(w, http.StatusBadRequest, "invalid_organization", "Organization name must be 100 characters or fewer")
+			return
+		}
+		devices, err := store.ListDevices(r.Context())
+		if err != nil {
+			internalError(w)
+			return
+		}
+		now := time.Now()
+		content, err := report.BuildDOCX(devices, organization, now)
+		if err != nil {
+			internalError(w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+		w.Header().Set("Content-Disposition", `attachment; filename="netatlas-inventory-`+now.Format("20060102-150405")+`.docx"`)
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(content)
 	})
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotImplemented, "not_implemented", "This endpoint is reserved for a later milestone")

@@ -136,7 +136,7 @@ func (s *Store) SaveResult(ctx context.Context, result scanner.Result) error {
 }
 
 func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT d.id,a.ip,d.hostname,d.type,d.status,d.methods,d.first_seen,d.last_seen FROM devices d JOIN device_addresses a ON a.device_id=d.id ORDER BY d.last_seen DESC LIMIT 2000`)
+	rows, err := s.db.QueryContext(ctx, `SELECT d.id,a.ip,d.hostname,d.type,d.status,d.methods,d.first_seen,d.last_seen FROM devices d JOIN device_addresses a ON a.device_id=d.id ORDER BY d.last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
