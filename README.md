@@ -34,7 +34,7 @@ Open **Reports** and click **Download DOCX** to generate a current inventory doc
 
 For frontend development, start `go run .` in one terminal and `npm.cmd run dev` from `web` in another. Vite proxies `/api` to the Go server. For a standalone binary, run `go build -o netatlas.exe .` after the web build. Node.js is not needed to run the resulting binary.
 
-For Docker, use `docker build -t netatlas .` and `docker run --rm -p 127.0.0.1:8080:8080 netatlas`. The container binds internally to port 8080; the host mapping keeps this unauthenticated template local.
+For Docker, use `docker build -t netatlas .` and `docker run --rm -p 127.0.0.1:8080:8080 -v netatlas-data:/data netatlas`. The named volume persists SQLite data. The container binds internally to port 8080; the host mapping keeps this unauthenticated template local.
 
 The built interface in `web/dist` is included so the Go binary can be built and run without Node.js. Rebuild it after changing `web/src`.
 
@@ -74,6 +74,24 @@ Dockerfile              Multi-stage single-binary image
 3. Authentication, monitoring and SSE events.
 
 Before exposing the application beyond localhost, implement authentication and HTTPS as required by the specification. The template intentionally binds to localhost.
+
+## Tests and CI/CD
+
+Run the same checks locally before pushing:
+
+```powershell
+cd web
+npm.cmd ci
+npm.cmd run typecheck
+npm.cmd test
+npm.cmd run build
+cd ..
+go vet ./...
+go test ./...
+go build .
+```
+
+GitHub Actions tests the frontend, runs Go tests on Linux and Windows, runs the Go race detector on Linux, checks the committed `web/dist` bundle, cross-builds five standalone binaries, and smoke-tests the Docker image. A pushed `v*` tag publishes the binaries and SHA-256 checksums in a GitHub Release and publishes a tagged image to GHCR. Release publishing is not triggered by ordinary commits or pull requests.
 
 ## License
 

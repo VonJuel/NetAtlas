@@ -1,18 +1,21 @@
-name: CI
+name: CI and release
+
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: go test ./...
-      - run: go build ./...
   frontend:
+    name: Frontend tests and build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -22,5 +25,119 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install --no-audit --no-fund
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run build
+      - name: Check committed embedded assets
+        run: test -z "$(git status --porcelain -- dist)"
+
+  backend:
+    name: Go tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check Go formatting
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l $(git ls-files '*.go'))"
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - name: Race detector
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 ./...
+
+  binaries:
+    name: Build ${{ matrix.target }}
+    needs: [frontend, backend]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-amd64, goos: linux, goarch: amd64, ext: '' }
+          - { target: linux-arm64, goos: linux, goarch: arm64, ext: '' }
+          - { target: windows-amd64, goos: windows, goarch: amd64, ext: '.exe' }
+          - { target: darwin-amd64, goos: darwin, goarch: amd64, ext: '' }
+          - { target: darwin-arm64, goos: darwin, goarch: arm64, ext: '' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build single-file executable
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags='-s -w' -o "dist/netatlas-${{ matrix.target }}${{ matrix.ext }}" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netatlas-${{ matrix.target }}
+          path: dist/netatlas-*
+          if-no-files-found: error
+          retention-days: 14
+
+  docker:
+    name: Docker smoke test
+    needs: [frontend, backend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t netatlas:ci .
+      - name: Start container and check API
+        run: |
+          docker run -d --name netatlas-ci -p 127.0.0.1:18080:8080 netatlas:ci
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error http://127.0.0.1:18080/api/v1/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs netatlas-ci
+          exit 1
+      - name: Stop container
+        if: always()
+        run: docker rm -f netatlas-ci || true
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [binaries, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: netatlas-*
+          merge-multiple: true
+          path: dist
+      - name: Create checksums
+        run: sha256sum dist/netatlas-* > dist/SHA256SUMS
+      - name: Publish Docker image to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$image" .
+          docker push "$image"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/netatlas-* dist/SHA256SUMS --verify-tag --generate-notes

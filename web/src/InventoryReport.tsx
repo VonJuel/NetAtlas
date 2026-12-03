@@ -31,7 +31,8 @@ export default function InventoryReport({ count, lang }: { count: number; lang: 
       document.body.appendChild(link)
       link.click()
       link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(objectURL), 1000)
+      const revoke = URL.revokeObjectURL.bind(URL)
+      window.setTimeout(() => revoke(objectURL), 1000)
     } catch (reason) { setError(reason instanceof Error ? reason.message : t.error) }
     finally { setBusy(false) }
   }
